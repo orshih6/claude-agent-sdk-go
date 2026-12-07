@@ -44,10 +44,13 @@ func rsSetup(t *testing.T) *rsFixture {
 	home := t.TempDir()
 	tmp := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir on Windows
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("ANTHROPIC_API_KEY", "")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "")
 	t.Setenv("TMPDIR", tmp)
+	t.Setenv("TMP", tmp) // os.TempDir on Windows
+	t.Setenv("TEMP", tmp)
 	rsStubKeychain(t, nil)
 	cwd := filepath.Join(t.TempDir(), "project")
 	if err := os.Mkdir(cwd, 0o755); err != nil {
@@ -1080,11 +1083,17 @@ func TestResumeConnectContinueWithNothingInStoreStartsFresh(t *testing.T) {
 
 // rsHoldParent makes dir's parent read-only (so the dir cannot be removed,
 // like a Windows indexer holding a file) and restores it after d.
-func rsHoldParent(t *testing.T, parent string, d time.Duration) {
+// rsNeedPOSIXPermissions skips a test that relies on a read-only directory
+// blocking removal. Call it on the test goroutine, before any callback.
+func rsNeedPOSIXPermissions(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs POSIX permissions and a non-root user")
 	}
+}
+
+func rsHoldParent(t *testing.T, parent string, d time.Duration) {
+	t.Helper()
 	if err := os.Chmod(parent, 0o500); err != nil {
 		t.Fatal(err)
 	}
@@ -1096,6 +1105,7 @@ func rsHoldParent(t *testing.T, parent string, d time.Duration) {
 }
 
 func TestResumeCleanupRetriesOnTransientOSError(t *testing.T) {
+	rsNeedPOSIXPermissions(t)
 	f := rsSetup(t)
 	m := f.materializeOne(t, nil)
 	// The first removal attempts fail (EACCES on the parent); cleanup must
@@ -1112,6 +1122,7 @@ func TestResumeCleanupRetriesOnTransientOSError(t *testing.T) {
 }
 
 func TestResumeFailurePathRetriesRemove(t *testing.T) {
+	rsNeedPOSIXPermissions(t)
 	f := rsSetup(t)
 	var created []string
 	store := rsSubkeysStore{NewInMemorySessionStore(), func(context.Context, SessionKey) ([]string, error) {
