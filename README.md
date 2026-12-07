@@ -60,6 +60,19 @@ for msg, err := range claude.Query(ctx, "Review main.go", opts) {
 
 `QueryStream` takes prompts from a channel instead (`claude.UserPrompt("...")`).
 
+For one-shot calls that only need the outcome, `Run` returns the final `ResultMessage`, and
+`RunJSON` decodes a schema-checked JSON answer into a Go value:
+
+```go
+var out struct{ Capital string `json:"capital"` }
+_, err := claude.RunJSON(ctx, "Capital of Mongolia?", schema, &out, &claude.Options{
+	Tools:     []string{},                    // no tools: a plain completion
+	UnsetEnv:  []string{"ANTHROPIC_API_KEY"}, // bill the signed-in subscription
+})
+if claude.IsUsageLimit(err) { /* back off */ }
+if claude.IsAuthError(err)  { /* someone must sign in again */ }
+```
+
 ## Client: a conversation
 
 ```go

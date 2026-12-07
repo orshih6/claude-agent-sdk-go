@@ -521,6 +521,9 @@ func (t *SubprocessTransport) buildEnv() []string {
 		}
 		env[k] = v
 	}
+	for _, k := range t.opts.UnsetEnv {
+		delete(env, k)
+	}
 	env["CLAUDE_CODE_ENTRYPOINT"] = "sdk-go"
 	for k, v := range t.opts.Env {
 		env[k] = v

@@ -209,6 +209,10 @@ type Options struct {
 	AddDirs []string
 	// Env is merged over this process's environment for the CLI.
 	Env map[string]string
+	// UnsetEnv removes inherited variables from the CLI's environment, e.g.
+	// "ANTHROPIC_API_KEY" so the run bills the signed-in subscription even
+	// when a key is exported in the shell. Env entries still apply.
+	UnsetEnv []string
 	// ExtraArgs are extra CLI flags, without "--". An empty value gives a bare
 	// flag ("--flag"); any other value gives "--flag value".
 	ExtraArgs map[string]string
