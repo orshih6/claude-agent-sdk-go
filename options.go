@@ -1,0 +1,281 @@
+package claude
+
+import (
+	"log/slog"
+)
+
+// PermissionMode controls how Claude Code asks for permission to use tools.
+type PermissionMode string
+
+const (
+	// PermissionModeDefault prompts (through CanUseTool) for dangerous tools.
+	PermissionModeDefault PermissionMode = "default"
+	// PermissionModeAcceptEdits auto-accepts file edits.
+	PermissionModeAcceptEdits PermissionMode = "acceptEdits"
+	// PermissionModePlan plans only; no tool is executed.
+	PermissionModePlan PermissionMode = "plan"
+	// PermissionModeBypassPermissions allows every tool (use with caution).
+	PermissionModeBypassPermissions PermissionMode = "bypassPermissions"
+	// PermissionModeDontAsk denies anything not pre-approved by allow rules.
+	PermissionModeDontAsk PermissionMode = "dontAsk"
+	// PermissionModeAuto lets a model classifier approve or deny each call.
+	PermissionModeAuto PermissionMode = "auto"
+)
+
+// SettingSource names a settings layer Claude Code may load from disk.
+type SettingSource string
+
+const (
+	SettingSourceUser    SettingSource = "user"    // ~/.claude/settings.json
+	SettingSourceProject SettingSource = "project" // .claude/settings.json (and CLAUDE.md)
+	SettingSourceLocal   SettingSource = "local"   // .claude/settings.local.json
+)
+
+// Effort levels for Options.Effort.
+const (
+	EffortLow    = "low"
+	EffortMedium = "medium"
+	EffortHigh   = "high"
+	EffortXHigh  = "xhigh"
+	EffortMax    = "max"
+)
+
+// ToolsPresetClaudeCode, as Options.Tools, enables every default Claude Code
+// tool (the Python SDK's {"type": "preset", "preset": "claude_code"}).
+var ToolsPresetClaudeCode = []string{"default"}
+
+// SystemPrompt is one of SystemPromptText, SystemPromptPreset,
+// SystemPromptCustom or SystemPromptFile.
+type SystemPrompt interface{ isSystemPrompt() }
+
+// SystemPromptText is a custom system prompt that replaces Claude Code's own.
+type SystemPromptText string
+
+// SystemPromptPreset uses Claude Code's default system prompt, optionally with
+// text appended.
+type SystemPromptPreset struct {
+	// Append is added to the end of the preset prompt.
+	Append string
+	// ExcludeDynamicSections strips per-user dynamic sections (working
+	// directory, auto-memory, git status) so the prompt stays cacheable across
+	// users; they are re-injected into the first user message instead.
+	ExcludeDynamicSections *bool
+	// Snapshot keeps the prompt the session recorded on its first request
+	// (true), or rebuilds it on every request (false). Unset acts as true,
+	// except in bare mode. Needs Claude Code 2.1.257 or later.
+	Snapshot *bool
+}
+
+// SystemPromptCustom is a custom prompt in the form that can also set Snapshot.
+type SystemPromptCustom struct {
+	Prompt   string
+	Snapshot *bool
+}
+
+// SystemPromptFile reads the system prompt from a file.
+type SystemPromptFile struct {
+	Path string
+}
+
+func (SystemPromptText) isSystemPrompt()   {}
+func (SystemPromptPreset) isSystemPrompt() {}
+func (SystemPromptCustom) isSystemPrompt() {}
+func (SystemPromptFile) isSystemPrompt()   {}
+
+// AgentDefinition defines a subagent that Claude can call through the Agent
+// tool. Field names follow the wire format sent to Claude Code.
+type AgentDefinition struct {
+	Description     string   `json:"description"`
+	Prompt          string   `json:"prompt"`
+	Tools           []string `json:"tools,omitempty"`
+	DisallowedTools []string `json:"disallowedTools,omitempty"`
+	// Model is an alias ("sonnet", "opus", "haiku", "inherit") or a model ID.
+	Model  string   `json:"model,omitempty"`
+	Skills []string `json:"skills,omitempty"`
+	// Memory is "user", "project" or "local".
+	Memory string `json:"memory,omitempty"`
+	// MCPServers: each entry is a server name (string) or an inline
+	// map[string]any{name: config}.
+	MCPServers     []any          `json:"mcpServers,omitempty"`
+	InitialPrompt  string         `json:"initialPrompt,omitempty"`
+	MaxTurns       *int           `json:"maxTurns,omitempty"`
+	Background     *bool          `json:"background,omitempty"`
+	Effort         any            `json:"effort,omitempty"` // an effort level string or an int
+	PermissionMode PermissionMode `json:"permissionMode,omitempty"`
+}
+
+// ThinkingConfig controls extended thinking. Type is "adaptive", "enabled"
+// (with BudgetTokens) or "disabled". Display is "summarized" or "omitted".
+type ThinkingConfig struct {
+	Type         string
+	BudgetTokens int
+	Display      string
+}
+
+// PluginConfig loads a plugin. Only Type "local" (a directory) is supported.
+type PluginConfig struct {
+	Type string `json:"type"`
+	Path string `json:"path"`
+}
+
+// Options configures a Query or a Client. The zero value is valid.
+//
+// Most fields become command-line flags of the Claude Code CLI; a few
+// (Agents, hooks, skills) travel in the initialize control request.
+type Options struct {
+	// Tools is the base set of built-in tools. nil leaves the CLI default; an
+	// empty non-nil slice disables every built-in tool; ToolsPresetClaudeCode
+	// enables the default set.
+	Tools []string
+	// AllowedTools are auto-allowed without asking for permission.
+	AllowedTools []string
+	// DisallowedTools are removed from the model's context.
+	DisallowedTools []string
+	// SystemPrompt: nil gives an empty system prompt (the SDK default, as in
+	// the official SDKs); use SystemPromptPreset{} for Claude Code's own.
+	SystemPrompt SystemPrompt
+
+	// MCPServers maps server names to their configuration: MCPStdioServer,
+	// MCPSSEServer, MCPHTTPServer, or an in-process server from NewMCPServer.
+	MCPServers map[string]MCPServerConfig
+	// MCPConfig is a path to an MCP config JSON file, or inline JSON, passed
+	// as-is to --mcp-config. Used only when MCPServers is empty.
+	MCPConfig string
+	// StrictMCPConfig ignores every MCP configuration except MCPServers.
+	StrictMCPConfig bool
+
+	PermissionMode PermissionMode
+	// PermissionPromptToolName routes permission prompts to this MCP tool.
+	// Cannot be combined with CanUseTool.
+	PermissionPromptToolName string
+	// CanUseTool is asked whenever the CLI's permission rules evaluate to
+	// "ask" for a tool call. It is not asked for calls that AllowedTools,
+	// PermissionMode or settings already permit; use a PreToolUse hook to see
+	// every call.
+	CanUseTool CanUseToolFunc
+	// Hooks run Go callbacks on Claude Code hook events.
+	Hooks map[HookEvent][]HookMatcher
+
+	// ContinueConversation continues the most recent conversation in Cwd.
+	ContinueConversation bool
+	// Resume loads the conversation of this session ID.
+	Resume string
+	// SessionID uses this UUID for the new session.
+	SessionID string
+	// ForkSession, with Resume, forks to a new session ID.
+	ForkSession bool
+	// ResumeSessionAt, with Resume, loads the conversation only up to and
+	// including the message with this UUID.
+	ResumeSessionAt string
+	// ResumeDropsTurn, with ResumeSessionAt, is the UUID of the user prompt
+	// whose turn the truncating resume discards; the CLI refuses the resume
+	// if anything else would be discarded. nil leaves it unset.
+	ResumeDropsTurn *string
+
+	// MaxTurns stops the query after this many turns (0 = no limit).
+	MaxTurns int
+	// MaxBudgetUSD stops the query once this much has been spent.
+	MaxBudgetUSD *float64
+	// TaskBudget is an API-side token budget the model paces itself against.
+	TaskBudget *int
+
+	Model         string
+	FallbackModel string
+	// Betas enables beta features, e.g. "context-1m-2025-08-07".
+	Betas []string
+	// Thinking controls extended thinking; it wins over MaxThinkingTokens.
+	Thinking *ThinkingConfig
+	// MaxThinkingTokens is deprecated: use Thinking.
+	MaxThinkingTokens *int
+	// Effort is one of the Effort* constants.
+	Effort string
+	// OutputFormat requests structured output, e.g.
+	// {"type": "json_schema", "schema": {...}}. The result arrives in
+	// ResultMessage.StructuredOutput.
+	OutputFormat map[string]any
+
+	// Cwd is the working directory of the CLI (default: this process's).
+	Cwd string
+	// CLIPath is the claude executable (default: found on PATH).
+	CLIPath string
+	// Settings is a settings file path or inline JSON (--settings).
+	Settings string
+	// Sandbox settings, merged into Settings (see Claude Code's
+	// "sandbox" settings key).
+	Sandbox map[string]any
+	// AddDirs are additional directories Claude may access.
+	AddDirs []string
+	// Env is merged over this process's environment for the CLI.
+	Env map[string]string
+	// ExtraArgs are extra CLI flags, without "--". An empty value gives a bare
+	// flag ("--flag"); any other value gives "--flag value".
+	ExtraArgs map[string]string
+	// SettingSources selects which settings files load. nil loads the CLI
+	// default (all); an empty non-nil slice loads none (isolation mode, which
+	// you want when Cwd may be untrusted: project settings can run hooks).
+	SettingSources []SettingSource
+	// Agents defines subagents for the Agent tool.
+	Agents map[string]AgentDefinition
+	// Skills enables only the listed skills (nil = no SDK configuration, an
+	// empty non-nil slice = none). Use AllSkills to enable every skill.
+	Skills []string
+	// AllSkills enables every discovered skill (the Python SDK's skills="all").
+	AllSkills bool
+	// Plugins to load for this session.
+	Plugins []PluginConfig
+
+	IncludePartialMessages bool // emit StreamEvent messages
+	IncludeHookEvents      bool // emit HookEventMessage messages
+	ForwardSubagentText    bool // forward subagents' text and thinking blocks
+	// VerbatimPrompts delivers every prompt as written: no @path expansion and
+	// no slash-command dispatch. Needs Claude Code 2.1.248 or later.
+	VerbatimPrompts bool
+	// EnableFileCheckpointing allows Client.RewindFiles.
+	EnableFileCheckpointing bool
+	// ClientApp identifies your app in API requests ("my-app/1.0.0").
+	// nil leaves it unset; an empty string sends no identifier.
+	ClientApp *string
+
+	// MaxBufferSize bounds a single message from the CLI (default 32 MiB;
+	// memory grows only as large messages arrive).
+	MaxBufferSize int
+	// Stderr receives the CLI's stderr, one line per call.
+	Stderr func(line string)
+
+	// Transport replaces the default subprocess transport. Command-line
+	// options above are not applied to a custom transport; hooks, agents and
+	// the other initialize settings still are.
+	Transport Transport
+	// Logger receives the SDK's warnings and debug messages
+	// (default: slog.Default()).
+	Logger *slog.Logger
+}
+
+func (o *Options) logger() *slog.Logger {
+	if o != nil && o.Logger != nil {
+		return o.Logger
+	}
+	return slog.Default()
+}
+
+// clone returns a shallow copy that is safe to modify at the top level.
+func (o *Options) clone() *Options {
+	if o == nil {
+		return &Options{}
+	}
+	c := *o
+	return &c
+}
+
+// String returns a pointer to s, for optional fields such as
+// Options.ResumeDropsTurn and Options.ClientApp.
+func String(s string) *string { return &s }
+
+// Bool returns a pointer to b, for optional fields.
+func Bool(b bool) *bool { return &b }
+
+// Int returns a pointer to n, for optional fields.
+func Int(n int) *int { return &n }
+
+// Float returns a pointer to f, for optional fields.
+func Float(f float64) *float64 { return &f }

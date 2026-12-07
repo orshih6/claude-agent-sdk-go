@@ -1,0 +1,6 @@
+# test and editor leftovers
+*.test
+*.out
+coverage.*
+.idea/
+.vscode/
