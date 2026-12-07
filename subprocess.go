@@ -762,11 +762,14 @@ func parseStdoutLine(line []byte) (map[string]any, error) {
 // failure, if it exited non-zero.
 func (t *SubprocessTransport) ReadMessages(ctx context.Context) iter.Seq2[map[string]any, error] {
 	return func(yield func(map[string]any, error) bool) {
-		if t.cmd == nil || t.stdout == nil {
+		t.writeMu.Lock()
+		connected, stdout := t.cmd != nil, t.stdout
+		t.writeMu.Unlock()
+		if !connected || stdout == nil {
 			yield(nil, &CLIConnectionError{Message: "Not connected"})
 			return
 		}
-		br := bufio.NewReaderSize(&exitReader{f: t.stdout, exited: &t.exited}, 64*1024)
+		br := bufio.NewReaderSize(&exitReader{f: stdout, exited: &t.exited}, 64*1024)
 		var pending []byte
 		tooBig := func(n int) error {
 			return &JSONDecodeError{
@@ -820,8 +823,12 @@ func (t *SubprocessTransport) ReadMessages(ctx context.Context) iter.Seq2[map[st
 		}
 		if code := exitCode(t.waitErr); code != 0 {
 			c := code
-			t.exitErr = &ProcessError{Message: "Command failed", ExitCode: &c, Stderr: "Check stderr output for details"}
-			yield(nil, t.exitErr)
+			perr := &ProcessError{Message: "Command failed", ExitCode: &c, Stderr: "Check stderr output for details"}
+			// exitErr is shared with Write and Close: always under writeMu.
+			t.writeMu.Lock()
+			t.exitErr = perr
+			t.writeMu.Unlock()
+			yield(nil, perr)
 		}
 	}
 }
@@ -921,8 +928,10 @@ func (t *SubprocessTransport) Close() error {
 	if t.stderr != nil {
 		_ = t.stderr.Close()
 	}
+	t.writeMu.Lock()
 	t.cmd = nil
 	t.exitErr = nil
+	t.writeMu.Unlock()
 	return nil
 }
 
