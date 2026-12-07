@@ -26,7 +26,8 @@ type FakeCLI struct {
 	// ExitError, when set, ends the stream with this error once input is
 	// closed (e.g. claudetest.Exit(1) after an ErrorResult).
 	ExitError error
-	// InitResponse is the initialize response (default {}).
+	// InitResponse is the initialize response. Default: what a current CLI
+	// says about itself ({"hook_on_failure_supported": true}).
 	InitResponse map[string]any
 	// HoldOpen keeps the fake "running" after its input ends, until Close:
 	// a CLI that hangs, for testing timeouts and cancellation.
