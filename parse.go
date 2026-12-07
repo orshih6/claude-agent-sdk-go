@@ -187,6 +187,7 @@ func ParseMessage(data map[string]any) (msg Message, err error) {
 			ParentToolUseID: f.str("parent_tool_use_id"),
 			ToolUseResult:   f["tool_use_result"],
 			Origin:          parseOrigin(f),
+			Raw:             data,
 		}
 		content := m.req("content")
 		if list, ok := content.([]any); ok {
@@ -219,7 +220,7 @@ func ParseMessage(data map[string]any) (msg Message, err error) {
 		if !ok {
 			return nil, &MessageParseError{Message: fmt.Sprintf("Invalid assistant content (expected list, got %T)", raw), Data: data}
 		}
-		am := &AssistantMessage{Content: []ContentBlock{}}
+		am := &AssistantMessage{Content: []ContentBlock{}, Raw: data}
 		for _, rb := range list {
 			b, ok := rb.(map[string]any)
 			if !ok {
@@ -296,6 +297,13 @@ func ParseMessage(data map[string]any) (msg Message, err error) {
 				tn.Usage = &tu
 			}
 			return tn, nil
+		case "mirror_error":
+			me := &MirrorErrorMessage{SystemMessage: base, Error: f.str("error")}
+			if k := f.mapv("key"); k != nil {
+				kf := fields(k)
+				me.Key = &SessionKey{ProjectKey: kf.str("project_key"), SessionID: kf.str("session_id"), Subpath: kf.str("subpath")}
+			}
+			return me, nil
 		case "task_updated":
 			patch := f.mapv("patch")
 			if patch == nil {
@@ -334,6 +342,7 @@ func ParseMessage(data map[string]any) (msg Message, err error) {
 			UserMessageUUID:   f.str("user_message_uuid"),
 			UserMessageUUIDs:  f.strList("user_message_uuids"),
 			PermissionDenials: anyList(f["permission_denials"]),
+			Raw:               data,
 		}
 		isErr, ok := f.req("is_error").(bool)
 		if !ok {
@@ -362,6 +371,7 @@ func ParseMessage(data map[string]any) (msg Message, err error) {
 			ParentToolUseID:  f.str("parent_tool_use_id"),
 			UserMessageUUID:  f.str("user_message_uuid"),
 			UserMessageUUIDs: f.strList("user_message_uuids"),
+			Raw:              data,
 		}, nil
 
 	case "rate_limit_event":
@@ -379,7 +389,7 @@ func ParseMessage(data map[string]any) (msg Message, err error) {
 		if u, ok := asFloat(info["utilization"]); ok {
 			ri.Utilization = &u
 		}
-		return &RateLimitEvent{RateLimitInfo: ri, UUID: f.reqString("uuid"), SessionID: f.reqString("session_id")}, nil
+		return &RateLimitEvent{RateLimitInfo: ri, UUID: f.reqString("uuid"), SessionID: f.reqString("session_id"), Raw: data}, nil
 
 	case "conversation_reset":
 		kind = "conversation_reset"
@@ -387,9 +397,14 @@ func ParseMessage(data map[string]any) (msg Message, err error) {
 			NewConversationID: f.reqString("new_conversation_id"),
 			UUID:              f.reqString("uuid"),
 			SessionID:         f.reqString("session_id"),
+			Raw:               data,
 		}, nil
 	}
-	// Unknown message types are skipped (forward compatibility).
+	if m := parseTSMessage(msgType, f); m != nil {
+		return m, nil
+	}
+	// Unknown message types (and keep_alive) are skipped (forward
+	// compatibility).
 	return nil, nil
 }
 

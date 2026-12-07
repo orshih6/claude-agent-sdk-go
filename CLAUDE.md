@@ -14,10 +14,11 @@ go test -tags e2e -v -timeout 45m ./e2e/  # real Claude Code CLI, real model cal
 
 ## Invariants
 
-- Behaviour follows `claude-agent-sdk-python`; PARITY.md records the reference
-  commit, what is not ported, and every deliberate Go difference. When porting a
+- Behaviour follows `claude-agent-sdk-python` (and the TypeScript SDK's extras, from its
+  `sdk.d.ts`); PARITY.md records the reference commit and npm version, what is not ported, and every deliberate Go difference. When porting a
   newer Python change, update PARITY.md with it.
-- No dependencies outside the standard library.
+- No dependencies outside the standard library except `golang.org/x/text` (pinned to a
+  release that still supports Go 1.23: keep `go 1.23` in go.mod).
 - Always stream-json in both directions; agents travel in `initialize`, never
   argv. Never add a `--print` path.
 - Flag values go out as `--flag=value` (except where `buildCommand` comments

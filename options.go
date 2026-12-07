@@ -116,6 +116,8 @@ type ThinkingConfig struct {
 type PluginConfig struct {
 	Type string `json:"type"`
 	Path string `json:"path"`
+	// SkipMCPDiscovery loads the plugin without its MCP servers.
+	SkipMCPDiscovery bool `json:"-"`
 }
 
 // Options configures a Query or a Client. The zero value is valid.
@@ -242,6 +244,65 @@ type Options struct {
 	// Stderr receives the CLI's stderr, one line per call.
 	Stderr func(line string)
 
+	// Agent runs the main thread as this named agent (--agent).
+	Agent string
+	// PersistSession false stops Claude Code writing the session to disk
+	// (nil or true: the default, persist).
+	PersistSession *bool
+	// Debug turns on Claude Code's debug logging; DebugFile writes it to a
+	// file (and implies Debug).
+	Debug     bool
+	DebugFile string
+	// AllowDangerouslySkipPermissions must be set with
+	// PermissionModeBypassPermissions on current Claude Code versions.
+	AllowDangerouslySkipPermissions bool
+	// PermissionPrompts "none" denies, without asking, any call that would
+	// prompt (CanUseTool is never called); "host" is the default.
+	PermissionPrompts string
+	// ProjectConfigRoot loads project settings, .mcp.json and .claude from
+	// this absolute path instead of Cwd.
+	ProjectConfigRoot string
+	// ManagedSettings are policy-tier settings from the parent process.
+	ManagedSettings map[string]any
+	// Title names a new session.
+	Title string
+	// PlanModeInstructions replaces the plan-mode workflow text.
+	PlanModeInstructions string
+	// AppendSubagentSystemPrompt is appended to every subagent's system
+	// prompt.
+	AppendSubagentSystemPrompt string
+	// ToolAliases maps tool names, e.g. {"Bash": "mcp__sandbox__bash"}.
+	ToolAliases map[string]string
+	// PromptSuggestions emits a PromptSuggestionMessage after each result.
+	PromptSuggestions bool
+	// AgentProgressSummaries adds periodic summaries to task progress.
+	AgentProgressSummaries bool
+	// PerTaskStopAffordance makes Interrupt spare background tasks.
+	PerTaskStopAffordance bool
+	// QuestionPreviewFormat is "markdown" or "html" for AskUserQuestion
+	// previews.
+	QuestionPreviewFormat string
+	// OnElicitation answers MCP elicitation requests (a server asking the
+	// user for input). Without it they are declined.
+	OnElicitation ElicitationFunc
+	// OnUserDialog renders host dialogs of the kinds in SupportedDialogKinds.
+	// Without it such dialogs get no answer from this process.
+	OnUserDialog UserDialogFunc
+	// SupportedDialogKinds lists the dialog kinds OnUserDialog can render;
+	// it requires OnUserDialog.
+	SupportedDialogKinds []string
+
+	// SessionStore mirrors every transcript line to external storage, and
+	// lets Resume / ContinueConversation load a session from it when it is
+	// not on this machine. Cannot be combined with EnableFileCheckpointing.
+	SessionStore SessionStore
+	// SessionStoreFlush is SessionStoreFlushBatched (default) or
+	// SessionStoreFlushEager.
+	SessionStoreFlush string
+	// LoadTimeoutMS bounds each store call while resuming from the store
+	// (default 60000).
+	LoadTimeoutMS int
+
 	// Transport replaces the default subprocess transport. Command-line
 	// options above are not applied to a custom transport; hooks, agents and
 	// the other initialize settings still are.
@@ -256,6 +317,13 @@ func (o *Options) logger() *slog.Logger {
 		return o.Logger
 	}
 	return slog.Default()
+}
+
+func (o *Options) loadTimeoutMS() int {
+	if o.LoadTimeoutMS > 0 {
+		return o.LoadTimeoutMS
+	}
+	return 60_000
 }
 
 // clone returns a shallow copy that is safe to modify at the top level.

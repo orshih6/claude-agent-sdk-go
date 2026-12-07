@@ -343,7 +343,9 @@ func (t *SubprocessTransport) buildCommand(goos string) ([]string, error) {
 	if o.PermissionMode != "" {
 		cmd = append(cmd, flagWithValue("--permission-mode", string(o.PermissionMode)))
 	}
-	if o.ContinueConversation {
+	// With a session store, the store decides what to continue (a session
+	// it has was already turned into --resume before the CLI started).
+	if o.ContinueConversation && o.SessionStore == nil {
 		cmd = append(cmd, "--continue")
 	}
 	if o.Resume != "" {
@@ -417,6 +419,36 @@ func (t *SubprocessTransport) buildCommand(goos string) ([]string, error) {
 		}
 		cmd = append(cmd, flagWithValue("--resume-drops-turn", *o.ResumeDropsTurn))
 	}
+	if o.SessionStore != nil {
+		cmd = append(cmd, "--session-mirror")
+	}
+	if o.Agent != "" {
+		cmd = append(cmd, flagWithValue("--agent", o.Agent))
+	}
+	if o.PersistSession != nil && !*o.PersistSession {
+		cmd = append(cmd, "--no-session-persistence")
+	}
+	if o.DebugFile != "" {
+		cmd = append(cmd, flagWithValue("--debug-file", o.DebugFile))
+	} else if o.Debug {
+		cmd = append(cmd, "--debug")
+	}
+	if o.AllowDangerouslySkipPermissions {
+		cmd = append(cmd, "--allow-dangerously-skip-permissions")
+	}
+	if o.PermissionPrompts != "" {
+		cmd = append(cmd, flagWithValue("--permission-prompts", o.PermissionPrompts))
+	}
+	if o.ProjectConfigRoot != "" {
+		cmd = append(cmd, flagWithValue("--project-config-root", o.ProjectConfigRoot))
+	}
+	if o.ManagedSettings != nil {
+		b, err := json.Marshal(o.ManagedSettings)
+		if err != nil {
+			return nil, &CLIConnectionError{Message: "cannot encode managed settings: " + err.Error(), Err: err}
+		}
+		cmd = append(cmd, flagWithValue("--managed-settings", string(b)))
+	}
 	if sourcesSet {
 		ss := make([]string, len(sources))
 		for i, s := range sources {
@@ -428,7 +460,11 @@ func (t *SubprocessTransport) buildCommand(goos string) ([]string, error) {
 		if p.Type != "local" {
 			return nil, fmt.Errorf("unsupported plugin type: %s", p.Type)
 		}
-		cmd = append(cmd, flagWithValue("--plugin-dir", p.Path))
+		if p.SkipMCPDiscovery {
+			cmd = append(cmd, flagWithValue("--plugin-dir-no-mcp", p.Path))
+		} else {
+			cmd = append(cmd, flagWithValue("--plugin-dir", p.Path))
+		}
 	}
 
 	keys := make([]string, 0, len(o.ExtraArgs))
@@ -502,6 +538,11 @@ func (t *SubprocessTransport) buildEnv() []string {
 	}
 	if !hasState {
 		env[sdkReadsSessionStateEnv] = "1"
+	}
+	if t.opts.QuestionPreviewFormat != "" {
+		if _, set := env["CLAUDE_CODE_QUESTION_PREVIEW_FORMAT"]; !set || t.opts.Env["CLAUDE_CODE_QUESTION_PREVIEW_FORMAT"] == "" {
+			env["CLAUDE_CODE_QUESTION_PREVIEW_FORMAT"] = t.opts.QuestionPreviewFormat
+		}
 	}
 	if t.opts.EnableFileCheckpointing {
 		env["CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING"] = "true"

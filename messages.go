@@ -74,6 +74,9 @@ type UserMessage struct {
 	// MessageOrigin); nil when Claude Code did not attribute it. Key "kind" is
 	// always present.
 	Origin map[string]any
+	// Raw is the whole message, including fields this type does not model
+	// (timestamp, isReplay, isSynthetic, agent_id, ...).
+	Raw map[string]any
 }
 
 // AssistantMessage is a message from Claude.
@@ -93,6 +96,8 @@ type AssistantMessage struct {
 	UUID             string
 	UserMessageUUID  string
 	UserMessageUUIDs []string
+	// Raw is the whole message (request_id, timestamp, context_usage, ...).
+	Raw map[string]any
 }
 
 // SystemMessage is a system message. For Subtype "init", Data is the session
@@ -210,6 +215,8 @@ type ResultMessage struct {
 	Origin           map[string]any
 	UserMessageUUID  string
 	UserMessageUUIDs []string
+	// Raw is the whole message (ttft_ms, fast_mode_state, ...).
+	Raw map[string]any
 }
 
 // StreamEvent is a raw Anthropic API stream event, emitted when
@@ -221,6 +228,7 @@ type StreamEvent struct {
 	ParentToolUseID  string
 	UserMessageUUID  string
 	UserMessageUUIDs []string
+	Raw              map[string]any
 }
 
 // RateLimitInfo describes the current rate limit state.
@@ -240,6 +248,7 @@ type RateLimitEvent struct {
 	RateLimitInfo RateLimitInfo
 	UUID          string
 	SessionID     string
+	Raw           map[string]any
 }
 
 // ConversationResetMessage is emitted when the conversation is replaced
@@ -249,6 +258,7 @@ type ConversationResetMessage struct {
 	NewConversationID string
 	UUID              string
 	SessionID         string
+	Raw               map[string]any
 }
 
 func (*UserMessage) isMessage()              {}
@@ -279,6 +289,8 @@ func AsSystemMessage(m Message) (*SystemMessage, bool) {
 	case *TaskUpdatedMessage:
 		return &v.SystemMessage, true
 	case *HookEventMessage:
+		return &v.SystemMessage, true
+	case *MirrorErrorMessage:
 		return &v.SystemMessage, true
 	}
 	return nil, false

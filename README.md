@@ -38,7 +38,7 @@ The package name is `claude`:
 import claude "github.com/orshih6/claude-agent-sdk-go"
 ```
 
-No dependencies outside the standard library.
+The only dependency outside the standard library is `golang.org/x/text`.
 
 ## Query: one-shot
 
@@ -139,6 +139,30 @@ opts.Hooks = map[claude.HookEvent][]claude.HookMatcher{
 }
 ```
 
+## Sessions
+
+Read and manage Claude Code's saved conversations (`~/.claude/projects`):
+
+```go
+for _, s := range claude.ListSessions(claude.ListSessionsOptions{Directory: "/path/to/project", Limit: 20}) {
+	fmt.Println(s.SessionID, s.Summary)
+}
+msgs := claude.GetSessionMessages(sessionID, "/path/to/project", 0, 0)
+claude.RenameSession(sessionID, "Refactor auth", "")
+fork, _ := claude.ForkSession(sessionID, claude.ForkOptions{UpToMessageID: msgUUID})
+```
+
+Also: `GetSessionInfo`, `TagSession`, `DeleteSession`, `ListSubagents`, `GetSubagentMessages`.
+
+## Session stores
+
+`Options.SessionStore` mirrors every transcript line to your storage (Postgres, Redis, S3, ...),
+and `Resume` can then load a session from the store on a machine that never saw it. Implement
+`Append` and `Load`; `ListSessions`, `ListSessionSummaries`, `Delete` and `ListSubkeys` are
+optional interfaces. `NewInMemorySessionStore` is the reference implementation, and
+`claudetest.RunSessionStoreConformance(t, makeStore)` checks your store against the 14
+contracts. The `*FromStore` / `*ViaStore` functions and `ImportSessionToStore` work on stores.
+
 ## More
 
 - Structured output: `OutputFormat: {"type": "json_schema", "schema": ...}` gives
@@ -151,6 +175,9 @@ opts.Hooks = map[claude.HookEvent][]claude.HookMatcher{
   `*ProcessError`, `*ResultError` (carries the failing result: subtype, terminal reason,
   API status), `*JSONDecodeError`, `*MessageParseError`, `*ControlError`; all match `claude.ErrSDK`.
 - Custom transport: `Options.Transport` (e.g. to run Claude Code somewhere else).
+- TypeScript-SDK extras: MCP elicitation (`OnElicitation`), host dialogs (`OnUserDialog`),
+  `SetMCPServers` mid-session, `SetMaxThinkingTokens`, `ApplyFlagSettings`, `ReadFile`,
+  `PermissionPrompts: "none"`, `PersistSession`, `Title`, all 35 hook events, and more.
 
 Runnable programs are in [`examples/`](examples/).
 
@@ -158,7 +185,8 @@ Runnable programs are in [`examples/`](examples/).
 
 The test suite follows the official SDK's three layers:
 
-1. **Unit tests** with a scriptable mock transport. They cover the control protocol
+1. **Unit tests** with a scriptable mock transport, including ports of the official
+   session, store, resume and mirroring test files. They cover the control protocol
    (initialize, permissions, hooks, MCP, cancellation, the rules for when stdin may close),
    message parsing, CLI flag building, schema validation and errors.
 2. **Subprocess tests against a fake CLI.** The test binary re-runs itself as `claude` and plays

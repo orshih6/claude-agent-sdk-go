@@ -25,6 +25,7 @@ type Client struct {
 	mu       sync.Mutex
 	t        Transport
 	s        *session
+	mat      *materializedResume
 	verbatim bool
 }
 
@@ -58,7 +59,7 @@ func (c *Client) connect(ctx context.Context, prompt *string, stream <-chan map[
 	if c.s != nil {
 		return &CLIConnectionError{Message: "Already connected."}
 	}
-	o, err := configureCanUseTool(c.opts.clone())
+	o, mat, err := prepareOptions(ctx, c.opts)
 	if err != nil {
 		return err
 	}
@@ -67,15 +68,17 @@ func (c *Client) connect(ctx context.Context, prompt *string, stream <-chan map[
 		t = NewSubprocessTransport(o)
 	}
 	if err := t.Connect(ctx); err != nil {
+		mat.cleanup()
 		return err
 	}
-	s := newSession(t, configFromOptions(o))
+	s := newSessionFor(t, o, mat)
 	s.start()
 	if _, err := s.initialize(ctx); err != nil {
 		_ = s.close()
+		mat.cleanup()
 		return err
 	}
-	c.t, c.s, c.verbatim = t, s, o.VerbatimPrompts
+	c.t, c.s, c.mat, c.verbatim = t, s, mat, o.VerbatimPrompts
 	if prompt != nil {
 		m := UserPrompt(*prompt)
 		m["session_id"] = "default"
@@ -308,11 +311,13 @@ func (c *Client) ServerInfo() map[string]any {
 // Close ends the session and the CLI. Safe to call more than once.
 func (c *Client) Close() error {
 	c.mu.Lock()
-	s := c.s
-	c.s, c.t = nil, nil
+	s, mat := c.s, c.mat
+	c.s, c.t, c.mat = nil, nil, nil
 	c.mu.Unlock()
 	if s == nil {
 		return nil
 	}
-	return s.close()
+	err := s.close()
+	mat.cleanup()
+	return err
 }

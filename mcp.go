@@ -131,6 +131,10 @@ type Tool struct {
 	// InputSchema is a JSON Schema object for the arguments.
 	InputSchema map[string]any
 	Annotations *ToolAnnotations
+	// SearchHint helps Claude Code's tool search find a deferred tool.
+	SearchHint string
+	// AlwaysLoad keeps the tool loaded instead of deferred behind search.
+	AlwaysLoad bool
 	// Handler runs the tool. Returning an error reports it to Claude as an
 	// error result; ctx is cancelled if Claude Code cancels the call.
 	Handler func(ctx context.Context, args map[string]any) (*ToolResult, error)
@@ -267,6 +271,7 @@ var mcpProtocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "20
 
 type toolServer struct {
 	name, version string
+	instructions  string
 	order         []string
 	tools         map[string]*Tool
 	logger        *slog.Logger
@@ -313,11 +318,15 @@ func (s *toolServer) HandleMCP(ctx context.Context, msg map[string]any) (map[str
 				version = v
 			}
 		}
-		return rpcResult(id, map[string]any{
+		res := map[string]any{
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": s.name, "version": s.version},
-		}), nil
+		}
+		if s.instructions != "" {
+			res["instructions"] = s.instructions
+		}
+		return rpcResult(id, res), nil
 	case "ping":
 		return rpcResult(id, map[string]any{}), nil
 	case "tools/list":
@@ -329,6 +338,13 @@ func (s *toolServer) HandleMCP(ctx context.Context, msg map[string]any) (map[str
 				schema = map[string]any{"type": "object", "properties": map[string]any{}}
 			}
 			w := map[string]any{"name": t.Name, "description": t.Description, "inputSchema": schema}
+			meta := map[string]any{}
+			if t.SearchHint != "" {
+				meta["anthropic/searchHint"] = t.SearchHint
+			}
+			if t.AlwaysLoad {
+				meta["anthropic/alwaysLoad"] = true
+			}
 			if t.Annotations != nil {
 				b, _ := json.Marshal(t.Annotations)
 				a := map[string]any{}
@@ -337,8 +353,11 @@ func (s *toolServer) HandleMCP(ctx context.Context, msg map[string]any) (map[str
 					w["annotations"] = a
 				}
 				if t.Annotations.MaxResultSizeChars != nil {
-					w["_meta"] = map[string]any{"anthropic/maxResultSizeChars": *t.Annotations.MaxResultSizeChars}
+					meta["anthropic/maxResultSizeChars"] = *t.Annotations.MaxResultSizeChars
 				}
+			}
+			if len(meta) > 0 {
+				w["_meta"] = meta
 			}
 			list = append(list, w)
 		}
@@ -653,4 +672,13 @@ func quoteJoin(types []string) string {
 		q[i] = "'" + t + "'"
 	}
 	return strings.Join(q, ", ")
+}
+
+// WithInstructions sets the instructions the server gives Claude (how and
+// when to use its tools). It returns the server.
+func (s *SDKMCPServer) WithInstructions(text string) *SDKMCPServer {
+	if ts, ok := s.Handler.(*toolServer); ok {
+		ts.instructions = text
+	}
+	return s
 }

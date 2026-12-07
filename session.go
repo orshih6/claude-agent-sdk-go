@@ -107,6 +107,9 @@ type sessionConfig struct {
 	skills                 []string // nil = no filter
 	forwardSubagentText    bool
 	verbatimPrompts        bool
+	onElicitation          ElicitationFunc
+	onUserDialog           UserDialogFunc
+	initExtra              map[string]any // TS-SDK initialize fields
 	runEndCeilingMS        int64
 	initializeTimeout      time.Duration
 	logger                 *slog.Logger
@@ -123,6 +126,34 @@ func configFromOptions(o *Options) sessionConfig {
 		runEndCeilingMS:     runEndCeilingMS(o.Env),
 		initializeTimeout:   initializeTimeout(),
 		logger:              o.logger(),
+		onElicitation:       o.OnElicitation,
+		onUserDialog:        o.OnUserDialog,
+		initExtra:           map[string]any{},
+	}
+	x := cfg.initExtra
+	if o.Title != "" {
+		x["title"] = o.Title
+	}
+	if o.PlanModeInstructions != "" {
+		x["planModeInstructions"] = o.PlanModeInstructions
+	}
+	if o.AppendSubagentSystemPrompt != "" {
+		x["appendSubagentSystemPrompt"] = o.AppendSubagentSystemPrompt
+	}
+	if len(o.ToolAliases) > 0 {
+		x["toolAliases"] = o.ToolAliases
+	}
+	if o.PromptSuggestions {
+		x["promptSuggestions"] = true
+	}
+	if o.AgentProgressSummaries {
+		x["agentProgressSummaries"] = true
+	}
+	if len(o.SupportedDialogKinds) > 0 {
+		x["supportedDialogKinds"] = o.SupportedDialogKinds
+	}
+	if o.PerTaskStopAffordance {
+		x["perTaskStopAffordance"] = true
 	}
 	for name, s := range o.MCPServers {
 		if sdk, ok := s.(*SDKMCPServer); ok && sdk != nil && sdk.Handler != nil {
@@ -152,9 +183,10 @@ func configFromOptions(o *Options) sessionConfig {
 // requests and responses, answers hooks, permission and SDK MCP requests,
 // and decides when stdin may be closed.
 type session struct {
-	t   Transport
-	cfg sessionConfig
-	log *slog.Logger
+	batcher *mirrorBatcher
+	t       Transport
+	cfg     sessionConfig
+	log     *slog.Logger
 
 	ctx    context.Context // cancelled by close
 	cancel context.CancelFunc
@@ -212,7 +244,8 @@ func newSession(t Transport, cfg sessionConfig) *session {
 }
 
 func (s *session) hasBidirectionalNeeds() bool {
-	return len(s.cfg.sdkServers) > 0 || len(s.cfg.hooks) > 0 || s.cfg.canUseTool != nil
+	return len(s.cfg.sdkServers) > 0 || len(s.cfg.hooks) > 0 || s.cfg.canUseTool != nil ||
+		s.cfg.onElicitation != nil || s.cfg.onUserDialog != nil
 }
 
 // start launches the reader goroutine.
@@ -236,6 +269,9 @@ func (s *session) send(item streamItem) bool {
 func (s *session) readLoop() {
 	defer close(s.readerDone)
 	defer func() {
+		if s.batcher != nil {
+			s.batcher.flush()
+		}
 		s.mu.Lock()
 		s.runFinal = true
 		s.endRunLocked()
@@ -258,6 +294,10 @@ func (s *session) readLoop() {
 		s.mu.Unlock()
 		if closed {
 			return
+		}
+		// The store is up to date for this turn before its result is seen.
+		if s.batcher != nil && msg["type"] == "result" {
+			s.batcher.flush()
 		}
 		if !s.route(msg) {
 			continue
@@ -334,7 +374,18 @@ func (s *session) route(msg map[string]any) bool {
 		}
 		return false
 	case "transcript_mirror":
-		return false // session stores are not supported yet; never surface these
+		if s.batcher != nil {
+			fp, _ := msg["filePath"].(string)
+			raw, _ := msg["entries"].([]any)
+			entries := make([]map[string]any, 0, len(raw))
+			for _, r := range raw {
+				if m, ok := r.(map[string]any); ok {
+					entries = append(entries, m)
+				}
+			}
+			s.batcher.enqueue(fp, entries)
+		}
+		return false
 	}
 
 	s.mu.Lock()
@@ -539,6 +590,9 @@ func (s *session) initialize(ctx context.Context) (map[string]any, error) {
 	if s.cfg.forwardSubagentText {
 		req["forwardSubagentText"] = true
 	}
+	for k, v := range s.cfg.initExtra {
+		req[k] = v
+	}
 	resp, err := s.sendControlRequest(ctx, req, s.cfg.initializeTimeout)
 	if err != nil {
 		return nil, err
@@ -638,6 +692,9 @@ func (s *session) spawnControlHandler(msg map[string]any) {
 func (s *session) handleControlRequest(ctx context.Context, id string, msg map[string]any) {
 	req, _ := msg["request"].(map[string]any)
 	data, err := s.dispatchControlRequest(ctx, req)
+	if errors.Is(err, ErrNoReply) {
+		return
+	}
 	if ctx.Err() != nil {
 		// Cancelled by control_cancel_request (or close): the CLI has already
 		// abandoned this request, so no response is written.
@@ -682,6 +739,7 @@ func (s *session) dispatchControlRequest(ctx context.Context, req map[string]any
 		pctx.ToolUseID, pctx.AgentID, pctx.BlockedPath = f.str("tool_use_id"), f.str("agent_id"), f.str("blocked_path")
 		pctx.DecisionReason, pctx.Title = f.str("decision_reason"), f.str("title")
 		pctx.DisplayName, pctx.Description = f.str("display_name"), f.str("description")
+		pctx.Raw = req
 		toolName, _ := req["tool_name"].(string)
 		res, err := s.cfg.canUseTool(ctx, toolName, input, pctx)
 		if err != nil {
@@ -735,6 +793,10 @@ func (s *session) dispatchControlRequest(ctx context.Context, req map[string]any
 		}
 		return hookOutputToWire(out)
 
+	case "elicitation":
+		return handleElicitation(ctx, s.cfg.onElicitation, req)
+	case "request_user_dialog":
+		return handleUserDialog(ctx, s.cfg.onUserDialog, req)
 	case "mcp_message":
 		name, _ := req["server_name"].(string)
 		m, _ := req["message"].(map[string]any)
@@ -752,7 +814,9 @@ func (s *session) dispatchControlRequest(ctx context.Context, req map[string]any
 }
 
 func (s *session) handleSDKMCP(ctx context.Context, name string, m map[string]any) (resp map[string]any) {
+	s.mu.Lock()
 	h := s.cfg.sdkServers[name]
+	s.mu.Unlock()
 	if h == nil {
 		return rpcError(m["id"], -32601, fmt.Sprintf("Server '%s' not found", name))
 	}
@@ -859,6 +923,9 @@ func (s *session) close() error {
 	s.clearCeilingLocked()
 	s.mu.Unlock()
 	s.cancel()
+	if s.batcher != nil {
+		s.batcher.close()
+	}
 	err := s.t.Close()
 	if s.readerDone != nil {
 		select {
@@ -874,4 +941,30 @@ func (s *session) close() error {
 		s.log.Debug("control handlers still running after close; giving up on them")
 	}
 	return err
+}
+
+// setMirror attaches a SessionStore mirror to the session.
+func (s *session) setMirror(store SessionStore, projectsDir string, eager bool) {
+	s.batcher = newMirrorBatcher(store, projectsDir, eager, s.log, s.reportMirrorError)
+}
+
+// reportMirrorError surfaces a failed store append as a mirror_error
+// system message. It never blocks the reader: when the buffer is full the
+// report is logged and dropped.
+func (s *session) reportMirrorError(key *SessionKey, msg string) {
+	m := map[string]any{"type": "system", "subtype": "mirror_error", "error": msg, "uuid": NewUUID(), "session_id": ""}
+	if key != nil {
+		k := map[string]any{"project_key": key.ProjectKey, "session_id": key.SessionID}
+		if key.Subpath != "" {
+			k["subpath"] = key.Subpath
+		}
+		m["key"] = k
+		m["session_id"] = key.SessionID
+	}
+	defer func() { recover() }() // the stream may already be closed
+	select {
+	case s.msgs <- streamItem{msg: m}:
+	default:
+		s.log.Warn("Dropping mirror_error message (buffer full)", "error", msg)
+	}
 }

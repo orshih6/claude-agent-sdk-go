@@ -3,6 +3,7 @@ package claude
 import (
 	"context"
 	"iter"
+	"path/filepath"
 )
 
 // UserPrompt builds a streamed user message for QueryStream or
@@ -63,11 +64,12 @@ func QueryStream(ctx context.Context, prompts <-chan map[string]any, opts *Optio
 
 // run is the common body of Query and QueryStream.
 func run(ctx context.Context, opts *Options, sendPrompt func(context.Context, *session, Transport, *Options) error, yield func(Message, error) bool) {
-	o, err := configureCanUseTool(opts.clone())
+	o, mat, err := prepareOptions(ctx, opts)
 	if err != nil {
 		yield(nil, err)
 		return
 	}
+	defer mat.cleanup() // after s.close below: the CLI must be gone first
 	t := o.Transport
 	if t == nil {
 		t = NewSubprocessTransport(o)
@@ -76,7 +78,7 @@ func run(ctx context.Context, opts *Options, sendPrompt func(context.Context, *s
 		yield(nil, err)
 		return
 	}
-	s := newSession(t, configFromOptions(o))
+	s := newSessionFor(t, o, mat)
 	defer s.close()
 	s.start()
 	if _, err := s.initialize(ctx); err != nil {
@@ -108,4 +110,41 @@ func run(ctx context.Context, opts *Options, sendPrompt func(context.Context, *s
 			return
 		}
 	}
+}
+
+// prepareOptions validates options, routes CanUseTool, and loads a
+// store-backed resume into a temporary config directory.
+func prepareOptions(ctx context.Context, opts *Options) (*Options, *materializedResume, error) {
+	o := opts.clone()
+	if err := validateSessionStoreOptions(o); err != nil {
+		return nil, nil, err
+	}
+	o, err := configureCanUseTool(o)
+	if err != nil {
+		return nil, nil, err
+	}
+	var mat *materializedResume
+	if o.Transport == nil {
+		if mat, err = materializeResume(ctx, o); err != nil {
+			return nil, nil, err
+		}
+		if mat != nil {
+			o = applyMaterialized(o, mat)
+		}
+	}
+	return o, mat, nil
+}
+
+// newSessionFor makes the control session, with session-store mirroring
+// when configured.
+func newSessionFor(t Transport, o *Options, mat *materializedResume) *session {
+	s := newSession(t, configFromOptions(o))
+	if o.SessionStore != nil {
+		dir := projectsDir(o.Env)
+		if mat != nil {
+			dir = filepath.Join(mat.configDir, "projects")
+		}
+		s.setMirror(o.SessionStore, dir, o.SessionStoreFlush == SessionStoreFlushEager)
+	}
+	return s
 }

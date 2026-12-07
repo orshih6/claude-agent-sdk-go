@@ -34,6 +34,9 @@ type ToolPermissionContext struct {
 	DisplayName string
 	// Description is a human-readable subtitle for a permission UI.
 	Description string
+	// Raw is the whole request, including fields this type does not model
+	// (mcp_server, matched_ask_rule, decision_reason_type, ...).
+	Raw map[string]any
 }
 
 // PermissionResult is *PermissionAllow or *PermissionDeny.
@@ -213,6 +216,9 @@ func canUseToolShadowedWarning(mode PermissionMode, allowed []string) string {
 // configureCanUseTool validates CanUseTool and routes permission prompts over
 // the control protocol ("stdio"), as both official SDKs do.
 func configureCanUseTool(o *Options) (*Options, error) {
+	if len(o.SupportedDialogKinds) > 0 && o.OnUserDialog == nil {
+		return nil, &CLIConnectionError{Message: "SupportedDialogKinds requires an OnUserDialog callback: declaring dialog kinds without a handler would park dialogs nothing can answer."}
+	}
 	if o.CanUseTool == nil {
 		return o, nil
 	}
