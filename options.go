@@ -2,6 +2,7 @@ package claude
 
 import (
 	"log/slog"
+	"os"
 	"os/exec"
 )
 
@@ -225,6 +226,9 @@ type Options struct {
 	// Cancel, WaitDelay, or keep the pointer to watch or kill the process.
 	// Do not change Stdin, Stdout, Stderr or Args.
 	ConfigureCommand func(cmd *exec.Cmd)
+	// OnProcessStart, when set, is called with the CLI's process right after
+	// it starts (e.g. to watch its memory or kill its process group later).
+	OnProcessStart func(p *os.Process)
 	// UnsetEnv removes inherited variables from the CLI's environment, e.g.
 	// "ANTHROPIC_API_KEY" so the run bills the signed-in subscription even
 	// when a key is exported in the shell. Env entries still apply.

@@ -75,7 +75,8 @@ References:
 - `IsAuthError`, `IsUsageLimit`: classify a failed run's `*ResultError`.
 - `claudetest.FakeCLI`: a stand-in Claude Code for testing code built on the SDK.
 - `Options.BaseEnv` (start from an exact environment, nothing inherited) and
-  `Options.ConfigureCommand` (adjust the CLI's `exec.Cmd`: process group, credentials).
+  `Options.ConfigureCommand` (adjust the CLI's `exec.Cmd`: process group, credentials) and
+  `Options.OnProcessStart` (the started process, to watch or kill its group).
 - `Options.UnsetEnv`: remove inherited variables (e.g. `ANTHROPIC_API_KEY`, so a run bills
   the signed-in subscription).
 

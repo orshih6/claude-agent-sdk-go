@@ -30,7 +30,7 @@ func TestBaseEnvReachesTheCLIAndConfigureCommandRuns(t *testing.T) {
 	exe, _ := os.Executable()
 	t.Setenv("GITHUB_TOKEN", "ghp_secret")
 	var configured atomic.Bool
-	var pid atomic.Int64
+	var pid, started atomic.Int64
 	o := &Options{CLIPath: exe, BaseEnv: []string{"PATH=" + os.Getenv("PATH")},
 		Env: map[string]string{"FAKE_CLAUDE_SCENARIO": "echo", "FAKE_CLAUDE_RECORD": rec},
 		ConfigureCommand: func(cmd *exec.Cmd) {
@@ -38,14 +38,15 @@ func TestBaseEnvReachesTheCLIAndConfigureCommandRuns(t *testing.T) {
 			if cmd.Path == "" || cmd.Stdin == nil {
 				t.Error("hook must see the prepared command")
 			}
-		}}
+		},
+		OnProcessStart: func(p *os.Process) { started.Store(int64(p.Pid)) }}
 	c := NewClient(o)
 	if err := c.Connect(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	pid.Store(int64(c.t.(*SubprocessTransport).cmd.Process.Pid))
 	c.Close()
-	if !configured.Load() || pid.Load() == 0 {
+	if !configured.Load() || pid.Load() == 0 || started.Load() != pid.Load() {
 		t.Fatal("ConfigureCommand not called")
 	}
 	var r struct{ Env []string }

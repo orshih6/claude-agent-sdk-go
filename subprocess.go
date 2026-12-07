@@ -662,6 +662,9 @@ func (t *SubprocessTransport) Connect(ctx context.Context) error {
 		t.exitErr = e
 		return e
 	}
+	if t.opts.OnProcessStart != nil {
+		t.opts.OnProcessStart(cmd.Process)
+	}
 	t.cmd = cmd
 	t.stdin = inW
 	t.stdout = outR
