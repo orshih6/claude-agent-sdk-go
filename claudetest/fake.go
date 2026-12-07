@@ -77,6 +77,7 @@ func (f *FakeCLI) Write(ctx context.Context, data string) error {
 				f.mu.Lock()
 				f.initReq = req
 				f.mu.Unlock()
+				resp = map[string]any{"hook_on_failure_supported": true}
 				if f.InitResponse != nil {
 					resp = f.InitResponse
 				}

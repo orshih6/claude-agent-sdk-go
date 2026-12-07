@@ -78,3 +78,19 @@ func TestFakeCLIHoldOpen(t *testing.T) {
 		t.Fatalf("err = %v, want the deadline", err)
 	}
 }
+
+func TestFakeCLIHonoursHookOnFailure(t *testing.T) {
+	block := map[claude.HookEvent][]claude.HookMatcher{claude.HookPreToolUse: {{Matcher: "Bash", OnFailure: "block",
+		Hooks: []claude.HookCallback{func(context.Context, claude.HookInput, string, claude.HookContext) (claude.HookOutput, error) {
+			return claude.HookOutput{}, nil
+		}}}}}
+	fake := claudetest.NewFakeCLI(func(string) []map[string]any { return []map[string]any{claudetest.Result("ok")} })
+	if _, err := claude.Run(context.Background(), "x", &claude.Options{Transport: fake, Hooks: block}); err != nil {
+		t.Fatalf("a current CLI honours OnFailure: %v", err)
+	}
+	old := claudetest.NewFakeCLI(nil)
+	old.InitResponse = map[string]any{}
+	if _, err := claude.Run(context.Background(), "x", &claude.Options{Transport: old, Hooks: block}); err == nil {
+		t.Fatal("an old CLI must be refused")
+	}
+}
