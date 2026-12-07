@@ -1,5 +1,8 @@
 # Claude Agent SDK for Go
 
+[![CI](https://github.com/orshih6/claude-agent-sdk-go/actions/workflows/ci.yml/badge.svg)](https://github.com/orshih6/claude-agent-sdk-go/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/orshih6/claude-agent-sdk-go.svg)](https://pkg.go.dev/github.com/orshih6/claude-agent-sdk-go)
+
 A Go port of Anthropic's official Claude Agent SDK
 ([Python](https://github.com/anthropics/claude-agent-sdk-python),
 [TypeScript](https://github.com/anthropics/claude-agent-sdk-typescript)).
