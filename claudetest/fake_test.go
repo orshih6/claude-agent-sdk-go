@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	claude "github.com/orshih6/claude-agent-sdk-go"
 	"github.com/orshih6/claude-agent-sdk-go/claudetest"
@@ -65,5 +66,15 @@ func TestFakeCLIClient(t *testing.T) {
 	}
 	if len(fake.Prompts()) != 2 {
 		t.Fatal("prompts")
+	}
+}
+
+func TestFakeCLIHoldOpen(t *testing.T) {
+	fake := claudetest.NewFakeCLI(nil)
+	fake.HoldOpen = true
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := claude.Run(ctx, "x", &claude.Options{Transport: fake}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the deadline", err)
 	}
 }

@@ -28,6 +28,9 @@ type FakeCLI struct {
 	ExitError error
 	// InitResponse is the initialize response (default {}).
 	InitResponse map[string]any
+	// HoldOpen keeps the fake "running" after its input ends, until Close:
+	// a CLI that hangs, for testing timeouts and cancellation.
+	HoldOpen bool
 
 	mu       sync.Mutex
 	prompts  []string
@@ -35,13 +38,14 @@ type FakeCLI struct {
 	initReq  map[string]any
 	out      chan map[string]any
 	closed   bool
+	closedCh chan struct{}
 	ended    chan struct{}
 	endOnce  sync.Once
 }
 
 // NewFakeCLI returns a FakeCLI that answers each prompt with onPrompt.
 func NewFakeCLI(onPrompt func(prompt string) []map[string]any) *FakeCLI {
-	return &FakeCLI{OnPrompt: onPrompt, out: make(chan map[string]any, 1024), ended: make(chan struct{})}
+	return &FakeCLI{OnPrompt: onPrompt, out: make(chan map[string]any, 1024), ended: make(chan struct{}), closedCh: make(chan struct{})}
 }
 
 func (f *FakeCLI) Connect(ctx context.Context) error { return nil }
@@ -108,7 +112,9 @@ func (f *FakeCLI) ReadMessages(ctx context.Context) iter.Seq2[map[string]any, er
 				if !yield(m, nil) {
 					return
 				}
-			case <-f.ended:
+			case <-f.closedCh:
+				return
+			case <-f.endedUnlessHeld():
 				// Drain what was sent before input ended, then exit.
 				for {
 					select {
@@ -130,6 +136,13 @@ func (f *FakeCLI) ReadMessages(ctx context.Context) iter.Seq2[map[string]any, er
 	}
 }
 
+func (f *FakeCLI) endedUnlessHeld() <-chan struct{} {
+	if f.HoldOpen {
+		return nil // never fires; only Close ends the stream
+	}
+	return f.ended
+}
+
 func (f *FakeCLI) EndInput() error {
 	f.endOnce.Do(func() { close(f.ended) })
 	return nil
@@ -138,7 +151,10 @@ func (f *FakeCLI) EndInput() error {
 func (f *FakeCLI) Close() error {
 	f.EndInput()
 	f.mu.Lock()
-	f.closed = true
+	if !f.closed {
+		f.closed = true
+		close(f.closedCh)
+	}
 	f.mu.Unlock()
 	return nil
 }
