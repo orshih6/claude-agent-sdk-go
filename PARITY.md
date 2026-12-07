@@ -73,6 +73,7 @@ References:
 - `Run`, `RunJSON`, `StructuredJSON`: one-shot helpers for callers that only want the result
   or a schema-checked JSON answer (falling back to the last JSON object in the text).
 - `IsAuthError`, `IsUsageLimit`: classify a failed run's `*ResultError`.
+- `claudetest.FakeCLI`: a stand-in Claude Code for testing code built on the SDK.
 - `Options.UnsetEnv`: remove inherited variables (e.g. `ANTHROPIC_API_KEY`, so a run bills
   the signed-in subscription).
 
