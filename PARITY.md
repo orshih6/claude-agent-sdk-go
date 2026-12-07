@@ -13,7 +13,7 @@ References:
 |---|---|
 | `query()` | `Query`, `QueryStream` |
 | `ClaudeSDKClient` (all methods) | `Client` |
-| `ClaudeAgentOptions` (every field except `user`) | `Options` |
+| `ClaudeAgentOptions` (every field) | `Options` (`user` is `Options.User`) |
 | `Transport`, `SubprocessCLITransport` | `Transport`, `SubprocessTransport` |
 | Control protocol (`initialize`, `can_use_tool`, `hook_callback`, `mcp_message`, cancel requests, run-end logic, `ResultError`) | `session` |
 | `message_parser.py`: every message and content block | `ParseMessage` and the message types |
@@ -61,9 +61,9 @@ References:
   command line still works; this only keeps MCP `env`/`headers` out of the process list.
 - `startup()` / `prewarm()` (TypeScript). `Client.Connect` without a prompt already starts the
   CLI and runs `initialize` before the first prompt.
-- `spawnClaudeCodeProcess`: use a custom `Transport`.
-- OpenTelemetry trace-context propagation, and `ClaudeAgentOptions.user` (run as another OS
-  user).
+- `spawnClaudeCodeProcess`: `Options.ConfigureCommand` (and `BaseEnv`, `User`) cover what it is
+  used for; a custom `Transport` covers the rest.
+- OpenTelemetry trace-context propagation.
 - The bundled CLI: Python ships a `claude` binary inside its package. This module finds the
   installed one.
 - Browser and bridge entry points of the TypeScript package (`browser-sdk`, `bridge`).
@@ -74,6 +74,8 @@ References:
   or a schema-checked JSON answer (falling back to the last JSON object in the text).
 - `IsAuthError`, `IsUsageLimit`: classify a failed run's `*ResultError`.
 - `claudetest.FakeCLI`: a stand-in Claude Code for testing code built on the SDK.
+- `Options.BaseEnv` (start from an exact environment, nothing inherited) and
+  `Options.ConfigureCommand` (adjust the CLI's `exec.Cmd`: process group, credentials).
 - `Options.UnsetEnv`: remove inherited variables (e.g. `ANTHROPIC_API_KEY`, so a run bills
   the signed-in subscription).
 

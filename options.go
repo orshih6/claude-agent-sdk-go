@@ -2,6 +2,7 @@ package claude
 
 import (
 	"log/slog"
+	"os/exec"
 )
 
 // PermissionMode controls how Claude Code asks for permission to use tools.
@@ -209,6 +210,21 @@ type Options struct {
 	AddDirs []string
 	// Env is merged over this process's environment for the CLI.
 	Env map[string]string
+	// BaseEnv, when non-nil, is the whole environment the CLI starts from
+	// ("KEY=value" entries) instead of this process's: nothing else is
+	// inherited. Use it to run the CLI with a scrubbed environment (e.g. as a
+	// sandbox user that must not see your tokens). Env, UnsetEnv and the
+	// SDK's own variables still apply on top.
+	BaseEnv []string
+	// User runs the CLI as this OS user (name or numeric uid), with that
+	// user's primary group and no supplementary groups. Needs the privilege
+	// to switch users (root, or CAP_SETUID/CAP_SETGID). Unix only.
+	User string
+	// ConfigureCommand, when set, is called with the CLI's *exec.Cmd just
+	// before it starts: set SysProcAttr (credentials, a process group),
+	// Cancel, WaitDelay, or keep the pointer to watch or kill the process.
+	// Do not change Stdin, Stdout, Stderr or Args.
+	ConfigureCommand func(cmd *exec.Cmd)
 	// UnsetEnv removes inherited variables from the CLI's environment, e.g.
 	// "ANTHROPIC_API_KEY" so the run bills the signed-in subscription even
 	// when a key is exported in the shell. Env entries still apply.

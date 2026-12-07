@@ -514,7 +514,11 @@ func (t *SubprocessTransport) buildCommand(goos string) ([]string, error) {
 // buildEnv returns the CLI's environment.
 func (t *SubprocessTransport) buildEnv() []string {
 	env := map[string]string{}
-	for _, kv := range os.Environ() {
+	base := os.Environ()
+	if t.opts.BaseEnv != nil {
+		base = t.opts.BaseEnv
+	}
+	for _, kv := range base {
 		k, v, _ := strings.Cut(kv, "=")
 		if k == "CLAUDECODE" {
 			continue // don't make the CLI think it runs inside Claude Code
@@ -621,6 +625,22 @@ func (t *SubprocessTransport) Connect(ctx context.Context) error {
 		cmd.Stderr = errW
 	}
 	setProcAttrs(cmd)
+	if t.opts.User != "" {
+		if err := runAsUser(cmd, t.opts.User); err != nil {
+			inR.Close()
+			inW.Close()
+			outR.Close()
+			outW.Close()
+			if errR != nil {
+				errR.Close()
+				errW.Close()
+			}
+			return &CLIConnectionError{Message: "Failed to start Claude Code as user " + t.opts.User + ": " + err.Error(), Err: err}
+		}
+	}
+	if t.opts.ConfigureCommand != nil {
+		t.opts.ConfigureCommand(cmd)
+	}
 	startErr := cmd.Start()
 	inR.Close()
 	outW.Close()
