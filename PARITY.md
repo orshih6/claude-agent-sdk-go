@@ -79,6 +79,9 @@ References:
   `Options.OnProcessStart` (the started process, to watch or kill its group).
 - `Options.UnsetEnv`: remove inherited variables (e.g. `ANTHROPIC_API_KEY`, so a run bills
   the signed-in subscription).
+- `Options.OAuthTokenFile` (and `DefaultOAuthTokenFile`): sign the CLI in with a
+  `claude setup-token` token kept in a file, for programs started where no shell sets
+  `CLAUDE_CODE_OAUTH_TOKEN` (launchd, cron). An inherited token or `CLAUDE_CONFIG_DIR` wins.
 
 ## Go-specific choices
 

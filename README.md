@@ -71,6 +71,9 @@ var out struct{ Capital string `json:"capital"` }
 _, err := claude.RunJSON(ctx, "Capital of Mongolia?", schema, &out, &claude.Options{
 	Tools:     []string{},                    // no tools: a plain completion
 	UnsetEnv:  []string{"ANTHROPIC_API_KEY"}, // bill the signed-in subscription
+	// Optional: sign in with a `claude setup-token` token kept in a file
+	// (useful under launchd or cron, where no shell exports one).
+	OAuthTokenFile: claude.DefaultOAuthTokenFile,
 })
 if claude.IsUsageLimit(err) { /* back off */ }
 if claude.IsAuthError(err)  { /* someone must sign in again */ }

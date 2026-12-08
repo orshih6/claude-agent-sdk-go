@@ -532,6 +532,7 @@ func (t *SubprocessTransport) buildEnv() []string {
 	for k, v := range t.opts.Env {
 		env[k] = v
 	}
+	applyOAuthTokenFile(env, t.opts)
 	env["CLAUDE_AGENT_SDK_VERSION"] = Version
 	delete(env, derivedClientAppEnv)
 	if t.opts.ClientApp != nil {

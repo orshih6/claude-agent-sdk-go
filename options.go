@@ -233,6 +233,14 @@ type Options struct {
 	// "ANTHROPIC_API_KEY" so the run bills the signed-in subscription even
 	// when a key is exported in the shell. Env entries still apply.
 	UnsetEnv []string
+	// OAuthTokenFile is a file holding a `claude setup-token` token. When
+	// set, the CLI signs in with it (as CLAUDE_CODE_OAUTH_TOKEN), unless its
+	// environment already has CLAUDE_CODE_OAUTH_TOKEN or CLAUDE_CONFIG_DIR
+	// (another login was chosen). A leading "~/" is the home folder. A
+	// missing or empty file is ignored: the CLI's own login is used. Use
+	// DefaultOAuthTokenFile for the conventional place. Read at each start,
+	// so a replaced token takes effect on the next run.
+	OAuthTokenFile string
 	// ExtraArgs are extra CLI flags, without "--". An empty value gives a bare
 	// flag ("--flag"); any other value gives "--flag value".
 	ExtraArgs map[string]string
